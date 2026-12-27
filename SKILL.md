@@ -26,17 +26,19 @@ If the user asks to start earlier, change `--hours 24` in both `toastq` commands
 
 Jobs already on the list come first and count toward the three. Fill the rest from this project, which must be a git repository.
 
+Read `${CLAUDE_SKILL_DIR}/jobs.md` and pick from that menu first, using its task text. Offer a job only if its check holds for this project, and the writing jobs only if there is a real draft. Fill a remaining place with a job of your own only if you find one that is clearly worth more than leaving it empty.
+
 Keep the search small, because it spends the same plan: read the README, search for TODO and FIXME, look at recent commits, and open at most about 15 files.
 
-The worker that does each job can read and edit files, but it can't run anything, use the web or ask questions. It has about $1 of usage at API prices and 30 minutes. So a job qualifies only if all of these are true:
+The worker that does each job can read and edit files, but it can't run anything, use the web or ask questions. It has about $1 of usage at API prices and 30 minutes. So every job must meet these:
 
-- You saw the need in a file and can name the place.
-- There is one clear right result, with no product or design choice.
-- The user can review it in about five minutes.
+- The user can review it in about five minutes, or ten for a guide or a critique.
 - It is still useful if nobody has run it yet.
 - It touches different files from the other jobs, since they can't see each other's changes.
 
-Usually good: tests for a function that has none, docs that no longer match the code, a small bug whose cause is plain from the code, an unclear error message.
+A job of your own must also meet these: you saw the need in a file and can name the place, and there is one clear right result, with no product or design choice.
+
+Good jobs of your own: tests for a function that has none, a small bug whose cause is plain from the code, an unclear error message.
 
 Never: login, permissions, payments, secrets, personal data, database migrations, deleting data, dependency upgrades, build or release settings, large refactors, or cosmetic edits made to have something to do.
 
@@ -48,7 +50,7 @@ Show the jobs as a numbered list. For each: what will change, where, and why it'
 
 ## 4. Run them
 
-1. Add each approved new job with `toastq add "FOLDER" "TASK"`, where FOLDER is the top folder of the repository. Write TASK for someone who hasn't seen this conversation: the file, the change, and what to leave alone. Use one line, and put it in single quotes if it contains `$`, backticks or double quotes.
+1. Add each approved new job with `toastq add "FOLDER" "TASK"`, where FOLDER is the top folder of the repository. Write TASK for someone who hasn't seen this conversation: the file, the change, and what to leave alone. For a menu job, use its task text with the placeholders filled in. Use one line, and put it in single quotes if it contains `$`, backticks or double quotes.
 2. Run `toastq --hours 24 --tasks 3`. The jobs it shows must be exactly the approved ones. If a job the user turned down is among them, ask before you take it off with `toastq remove N`.
 3. If it says WOULD WAIT, tell the user why and that the jobs stay on the list. Stop.
 4. If it says WOULD RUN, run `toastq run --hours 24 --tasks 3 --yes CODE` with the code it printed. Run it in the background with a timeout of 7200000 ms, because it can take 90 minutes. Claude Code may ask the user to allow this command. That is intended, so don't work around it.
@@ -63,7 +65,7 @@ When the run ends, do the morning report.
 Run `toastq report` and give the user a short version:
 
 - Start with "Here's your toast:" and the count, such as "2 things done, 1 needs you."
-- One line per job: what changed, or what is needed from them.
+- One line per job: what changed, or what is needed from them. For feedback on a draft, name the file and its most serious point.
 - The review command for each branch.
 - Anything that was stopped or not started, and why.
 

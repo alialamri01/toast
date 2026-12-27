@@ -3,7 +3,7 @@ name: toast
 description: Spend leftover Claude plan capacity on up to three small, safe jobs in this project overnight, then report what got done and what needs you.
 argument-hint: "[report]"
 disable-model-invocation: true
-allowed-tools: Read, Glob, Grep, Bash(python3 "${CLAUDE_SKILL_DIR}/claude_usage.py"), Bash(python3 "${CLAUDE_SKILL_DIR}/toastq.py" list), Bash(python3 "${CLAUDE_SKILL_DIR}/toastq.py" report), Bash(python3 "${CLAUDE_SKILL_DIR}/toastq.py" --tasks 3)
+allowed-tools: Read, Glob, Grep, Bash(python3 "${CLAUDE_SKILL_DIR}/claude_usage.py"), Bash(python3 "${CLAUDE_SKILL_DIR}/toastq.py" list), Bash(python3 "${CLAUDE_SKILL_DIR}/toastq.py" report), Bash(python3 "${CLAUDE_SKILL_DIR}/toastq.py" --hours 24 --tasks 3)
 ---
 
 # TOAST
@@ -18,9 +18,9 @@ Below, `toastq` means `python3 "${CLAUDE_SKILL_DIR}/toastq.py"`. Write that out 
 
 Run `python3 "${CLAUDE_SKILL_DIR}/claude_usage.py"` and `toastq list`.
 
-Jobs start only when the weekly reset is under 12 hours away, at least 20% of the 5-hour limit is left, and the weekly limit is above a reserve that shrinks from 20%. If that won't hold tonight, say so with the numbers and the reset time, and ask whether to stop here or line up jobs for later. Go on only if the user wants to. If a reading is unknown, say so and stop. Don't guess.
+Jobs start only when the weekly reset is under 24 hours away (so on the last night before it), at least 20% of the 5-hour limit is left, and the weekly limit is above a reserve that shrinks from 20%. If that won't hold tonight, say so with the numbers and the reset time, and ask whether to stop here or line up jobs for later. Go on only if the user wants to. If a reading is unknown, say so and stop. Don't guess.
 
-If the user asks to start earlier, add `--hours N` to both `toastq` commands in step 4. Suggest it yourself only if they say they won't use the rest of the week.
+If the user asks to start earlier, change `--hours 24` in both `toastq` commands in step 4 to the hours they need. Suggest it yourself only if they say they won't use the rest of the week.
 
 ## 2. Pick up to three jobs
 
@@ -49,9 +49,9 @@ Show the jobs as a numbered list. For each: what will change, where, and why it'
 ## 4. Run them
 
 1. Add each approved new job with `toastq add "FOLDER" "TASK"`, where FOLDER is the top folder of the repository. Write TASK for someone who hasn't seen this conversation: the file, the change, and what to leave alone. Use one line, and put it in single quotes if it contains `$`, backticks or double quotes.
-2. Run `toastq --tasks 3`. The jobs it shows must be exactly the approved ones. If a job the user turned down is among them, ask before you take it off with `toastq remove N`.
+2. Run `toastq --hours 24 --tasks 3`. The jobs it shows must be exactly the approved ones. If a job the user turned down is among them, ask before you take it off with `toastq remove N`.
 3. If it says WOULD WAIT, tell the user why and that the jobs stay on the list. Stop.
-4. If it says WOULD RUN, run `toastq run --tasks 3 --yes CODE` with the code it printed. Run it in the background with a timeout of 7200000 ms, because it can take 90 minutes. Claude Code may ask the user to allow this command. That is intended, so don't work around it.
+4. If it says WOULD RUN, run `toastq run --hours 24 --tasks 3 --yes CODE` with the code it printed. Run it in the background with a timeout of 7200000 ms, because it can take 90 minutes. Claude Code may ask the user to allow this command. That is intended, so don't work around it.
 5. Tell the user to approve that prompt before leaving, and to keep the computer on, the lid open and Claude Code running. Don't check on the run while it works.
 
 If the command fails or refuses the code, show what it said. Never edit the task list, the script or its limits to get past it.

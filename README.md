@@ -22,7 +22,7 @@ python3 test_toastq.py   # tests, with a simulated Claude: uses none of your pla
 git clone https://github.com/alialamri01/toast ~/.claude/skills/toast
 ```
 
-Then, in one of your projects, type `/toast` before you go to bed. It checks what's left of your plan, suggests up to three small jobs it found in that project, and runs the ones you approve. In the morning, `/toast report` shows what got done and what needs you. Leave the computer on, the lid open and Claude Code running.
+Then, in one of your projects, type `/toast` before you go to bed on the last night before your weekly reset. It checks what's left of your plan, suggests up to three small jobs it found in that project, and runs the ones you approve. In the morning, `/toast report` shows what got done and what needs you. Leave the computer on, the lid open and Claude Code running.
 
 ## How it stays careful
 

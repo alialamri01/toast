@@ -43,6 +43,8 @@ else:
     if "INTERRUPT" in task:
         os.kill(os.getppid(), signal.SIGINT)
         import time; time.sleep(5)
+    if "KILL" in task:
+        os.kill(os.getppid(), signal.SIGKILL)
     if "CRASH" in task:
         sys.exit("limit reached")
     open("result.txt", "w").write(task)
@@ -183,6 +185,53 @@ class Run(unittest.TestCase):
         self.assertEqual(self.run_tasks(["INTERRUPT", "second"], [reading()]), 2)
         self.assertEqual((self.ran(), self.left()), (["INTERRUPT"], ["second"]))
         self.assertEqual(self.git("worktree", "list").count("\n"), 1)
+
+    def code(self):
+        return self.out.split("Code for exactly these tasks: ")[1].split()[0]
+
+    def report(self):
+        folder = self.home + "/.toastq/reports/"
+        with open(folder + sorted(os.listdir(folder))[-1]) as f:
+            return f.read()
+
+    def test_yes_code_runs_without_a_question(self):
+        self.run_tasks(["first", "second"], [reading()], "--tasks", "3")
+        args = ("run", "--tasks", "3", "--yes", self.code())
+        self.assertEqual(self.run_tasks(["first", "second"], [reading()], *args, answer=""), 0)
+        self.assertEqual(self.ran(), ["first", "second"])
+        self.assertNotIn("[y/N]", self.out)
+
+    def test_yes_code_is_refused_for_other_tasks_or_credits(self):
+        self.run_tasks(["first"], [reading()], "--tasks", "3")
+        args = ("run", "--tasks", "3", "--yes", self.code())
+        self.assertEqual(self.run_tasks(["first", "extra"], [reading()], *args), 2)
+        self.assertEqual(self.run_tasks(["first"], [reading(credits=True)], *args), 2)
+        self.assertEqual(self.ran(), [])
+
+    def test_yes_code_does_not_skip_the_rule(self):
+        self.run_tasks(["first"], [reading()], "--tasks", "3")
+        args = ("run", "--tasks", "3", "--yes", self.code())
+        self.assertEqual(self.run_tasks(["first"], [reading(95)], *args), 1)
+        self.assertEqual(self.ran(), [])
+
+    def test_report_sorts_done_from_needs_you(self):
+        self.run_tasks(["first", "CAP", "CRASH", "never"], [reading(50), reading(50), reading(57)])
+        text = self.report()
+        top = text.split("---")[0]
+        self.assertIn("**1 thing done, 2 need you.**", top)
+        self.assertIn("50% -> 57% used", top)
+        self.assertNotIn(self.repo, top)
+        self.assertIn("## Done: first", text)
+        self.assertIn("## Needs you: CAP (did not finish)", text)
+        self.assertIn("## No result\n\n- never", text)
+        self.assertNotIn("cut off", text)
+        self.assertEqual(self.run_tasks([], [reading()], "report"), 0)
+        self.assertIn("## Done: first", self.out)
+
+    def test_report_survives_a_killed_run(self):
+        self.assertNotEqual(self.run_tasks(["first", "KILL"], [reading()]), 0)
+        self.assertIn("## Done: first", self.report())
+        self.assertIn("the run was cut off", self.report())
 
 
 if __name__ == "__main__":

@@ -8,6 +8,8 @@
     python3 toastq.py run               # show the next tasks, ask once, then run them in order
     python3 toastq.py run --tasks 2     # at most 2 tasks (default 5)
     python3 toastq.py run --hours 48    # start up to 48 hours before the reset
+    python3 toastq.py run --yes CODE    # no question: CODE is what the dry run printed for these tasks
+    python3 toastq.py report            # show the report of the latest run
 
 Rule, checked again before every task: start it only if the weekly reset is under --hours
 away (default 12) and enough is left.
@@ -24,15 +26,19 @@ What a run does with each task:
   - commits the result to a new toast/... branch, and never pushes or merges
 Your yes covers only the tasks on screen. Each one starts from your last commit and doesn't see
 the others' changes. The run stops early if Claude fails, the week resets, or you press Ctrl-C.
+--yes works only while the next tasks are exactly the ones the dry run showed, and never with paid
+usage credits on. Every run saves a report in ~/.toastq/reports, updated after each task.
 
 Tasks live in ~/toast-tasks.txt, one per line: folder | task
 Lines starting with # are skipped. Keep claude_usage.py in the same folder as this file.
 Exit code: 0 = would run / ran, 1 = nothing ran, 2 = a task didn't finish or something needs fixing.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -41,6 +47,7 @@ import claude_usage
 
 TASKS = os.path.expanduser("~/toast-tasks.txt")
 COPIES = os.path.expanduser("~/.toastq/copies")
+REPORTS = os.path.expanduser("~/.toastq/reports")
 LOWEST_RESERVE = 3  # readings are whole percents, and a task that has started can use a few more
 TOOLS = "Read,Glob,Grep,Edit,Write"
 RULES = ("You are running unattended in a temporary copy of a git repository. You can read and edit files "
@@ -177,6 +184,11 @@ def check(hours, keep, most):
     return go, (claude, tasks, usage, credits)
 
 
+def code_for(tasks):
+    """A short code that changes if any task, folder or their order changes."""
+    return hashlib.sha256(json.dumps(tasks).encode()).hexdigest()[:8]
+
+
 def git(folder, *args):
     """Run a git command in folder and return its stripped output; raise Problem on failure."""
     # Hooks are off: the copy may hold hook scripts that Claude has just edited.
@@ -217,7 +229,8 @@ def ask_claude(claude, copy, task, model, budget, minutes):
 
 
 def run_task(claude, folder, task, number, model, budget, minutes):
-    """Run one task on its own branch. Returns (outcome, estimated cost or None, base commit, branch or None)."""
+    """Run one task on its own branch. Returns (outcome, estimated cost or None, base commit,
+    branch or None, summary)."""
     # The number keeps names apart when two tasks start in the same second.
     stamp = "%s-%d" % (datetime.now().strftime("%Y%m%d-%H%M%S"), number)
     slug = re.sub(r"[^a-z0-9]+", "-", task.lower())[:40].strip("-") or "task"
@@ -248,7 +261,7 @@ def run_task(claude, folder, task, number, model, budget, minutes):
         print("\nEstimated size: $%.2f at API prices (not a bill)" % cost)
     if not finished:
         print("This task is off the list now. Add it again to retry it.")
-    return outcome, cost, base, branch if changed else None
+    return outcome, cost, base, branch if changed else None, summary
 
 
 def print_change(before, after):
@@ -269,7 +282,65 @@ def may_start(usage, credits, first_usage, first_credits, hours, keep):
     return go, reason
 
 
-def run_all(claude, tasks, first_usage, first_credits, a, results):
+def things(n):
+    return "%d thing%s" % (n, "" if n == 1 else "s")
+
+
+def write_report(path, tasks, results, note, before=None, after=None):
+    """Save the run as Markdown. The top part names no project, so it can be shared as it is."""
+    done = [r for r in results if r[2] == "finished" and r[5]]
+    needs = [r for r in results if r not in done]
+    lines = ["# Here's your toast", "", "**%s done, %d need%s you.**" % (
+        things(len(done)), len(needs), "s" if len(needs) == 1 else ""), ""]
+    if before and after and before.get("weekly") and after.get("weekly"):
+        lines += ["Weekly limit: %g%% -> %g%% used." % (
+            before["weekly"]["used_percent"], after["weekly"]["used_percent"]), ""]
+    costs = [r[3] for r in results if r[3] is not None]
+    if costs:
+        lines += ["Estimated size: $%.2f at API prices (not a bill)." % sum(costs), ""]
+    lines += ["---", "", "Done means Claude finished and saved a branch. Nothing was run, tested or merged, "
+              "so review each change first.", ""]
+    if note:
+        lines += ["Note: %s." % note.rstrip("."), ""]
+    for title, group in (("Done", done), ("Needs you", needs)):
+        for folder, task, outcome, _, base, branch, summary in group:
+            why = "" if title == "Done" else " (%s)" % (
+                "no files were changed" if outcome == "finished" else "did not finish")
+            lines += ["## %s: %s%s" % (title, task, why), "", "Project: `%s`" % folder, "", summary.strip(), ""]
+            if branch:
+                lines += ["```", "git -C '%s' diff %s %s" % (folder, base, branch),
+                          "git -C '%s' branch -D %s   # discard" % (folder, branch), "```", ""]
+    # Counted, because the same task can be on the list twice.
+    waiting = list(tasks)
+    for r in results:
+        waiting.remove((r[0], r[1]))
+    if waiting:
+        lines += ["## No result", ""] + ["- %s (`%s`)" % (task, folder) for folder, task in waiting] + [""]
+    os.makedirs(REPORTS, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+
+
+def show_report():
+    """Print the latest report. Returns the exit code."""
+    names = sorted(n for n in os.listdir(REPORTS) if n.endswith(".md")) if os.path.isdir(REPORTS) else []
+    if not names:
+        print("No reports yet.")
+        return 1
+    path = os.path.join(REPORTS, names[-1])
+    with open(path, encoding="utf-8") as f:
+        print("%s\nSaved in %s" % (f.read(), path))
+    return 0
+
+
+def stay_awake():
+    """On a Mac, stop idle sleep until this program ends. Closing the lid still puts it to sleep."""
+    if sys.platform == "darwin" and shutil.which("caffeinate"):
+        subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def run_all(claude, tasks, first_usage, first_credits, a, results, report):
     """Run the approved tasks in order, adding each to results. Returns why it stopped early, or None."""
     for n, (folder, task) in enumerate(tasks, 1):
         print("\n--- Task %d of %d: %s" % (n, len(tasks), task), flush=True)
@@ -284,6 +355,7 @@ def run_all(claude, tasks, first_usage, first_credits, a, results):
             return reason
         result = run_task(claude, folder, task, n, a.model, a.budget, a.minutes)
         results.append((folder, task) + result)
+        write_report(report, tasks, results, "the run was cut off if you see this line")
         if result[0] == "stopped":
             return "you pressed Ctrl-C"
         if result[0] == "failed":
@@ -309,17 +381,26 @@ def run(a):
     print("Limits:    %s, about $%g of usage at API prices and %g minutes per task" % (a.model, a.budget, a.minutes))
     if len(tasks) > 1:
         print("           so at most about $%g and %g minutes in all" % (a.budget * len(tasks), a.minutes * len(tasks)))
-    try:
-        answer = input("\nRun %s now? [y/N] " % ("this task" if len(tasks) == 1 else "these %d tasks" % len(tasks)))
-    except (EOFError, KeyboardInterrupt):
-        answer = ""
-    if answer.strip().lower() not in ("y", "yes"):
-        print("Nothing was started.")
-        return 1
+    if a.yes is not None:
+        if a.yes != code_for(tasks):
+            raise Problem("these are not the tasks that --yes %s was for. Do a dry run again." % a.yes)
+        if credits:
+            raise Problem("--yes doesn't work with paid usage credits on. Run it without --yes to decide yourself.")
+    else:
+        try:
+            answer = input("\nRun %s now? [y/N] " % (
+                "this task" if len(tasks) == 1 else "these %d tasks" % len(tasks)))
+        except (EOFError, KeyboardInterrupt):
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Nothing was started.")
+            return 1
 
+    stay_awake()
     results, broken = [], False
+    report = os.path.join(REPORTS, datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".md")
     try:
-        stopped = run_all(claude, tasks, usage, credits, a, results)
+        stopped = run_all(claude, tasks, usage, credits, a, results, report)
     except KeyboardInterrupt:
         stopped = "you pressed Ctrl-C"
     except (Problem, claude_usage.Unavailable) as e:
@@ -329,22 +410,26 @@ def run(a):
     print("\n=== %d of %d tasks finished ===" % (finished, len(tasks)))
     if stopped:
         print("Stopped early: %s" % stopped)
-    for folder, task, outcome, cost, base, branch in results:
+    for folder, task, outcome, cost, base, branch, _ in results:
         print("\n%s: %s" % (outcome.capitalize(), task))
         if branch:
             print("  Review:  git -C '%s' diff %s %s" % (folder, base, branch))
             print("  Discard: git -C '%s' branch -D %s" % (folder, branch))
         else:
             print("  No files were changed.")
+    after = None
     if results:
         costs = [r[3] for r in results if r[3] is not None]
         unknown = len(results) - len(costs)
         print("\nEstimated size: $%.2f at API prices (not a bill)%s" % (
             sum(costs), ", plus %d of unknown size" % unknown if unknown else ""))
         try:
-            print_change(usage, read_usage()[1])
+            after = read_usage()[1]
+            print_change(usage, after)
         except (claude_usage.Unavailable, KeyboardInterrupt) as e:
             print("Usage after the run is unknown: %s" % (e or "stopped by you"))
+    write_report(report, tasks, results, "stopped early: " + stopped if stopped else None, usage, after)
+    print("\nReport: %s" % report)
     if broken or finished < len(results):
         return 2
     return 0 if results else 1
@@ -389,6 +474,8 @@ def main():
     runner.add_argument("--budget", type=positive, default=1, help="cap per task, in estimated API-price dollars")
     runner.add_argument("--minutes", type=positive, default=30, help="time limit per task")
     runner.add_argument("--model", default="sonnet")
+    runner.add_argument("--yes", metavar="CODE", help="skip the question; CODE comes from a dry run of these tasks")
+    sub.add_parser("report", help="show the report of the latest run")
     for p in (ap, runner):
         p.add_argument("--hours", type=positive, default=argparse.SUPPRESS,
                        help="start only this close to the weekly reset (default 12)")
@@ -411,8 +498,12 @@ def main():
             print("Removed.")
         elif a.command == "run":
             return run(a)
+        elif a.command == "report":
+            return show_report()
         else:
-            go, _ = check(a.hours, a.keep, a.tasks)
+            go, plan = check(a.hours, a.keep, a.tasks)
+            if plan:
+                print("Code for exactly these tasks: %s" % code_for(plan[1]))
             print("(Dry run: nothing was started or changed.)")
             return 0 if go else 1
         return 0

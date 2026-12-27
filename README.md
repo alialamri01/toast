@@ -16,8 +16,18 @@ python3 toastq.py run    # shows the next tasks (up to 5) and asks once
 python3 test_toastq.py   # tests, with a simulated Claude: uses none of your plan
 ```
 
+## Use it from Claude Code
+
+```
+git clone https://github.com/alialamri01/toast ~/.claude/skills/toast
+```
+
+Then, in one of your projects, type `/toast` before you go to bed. It checks what's left of your plan, suggests up to three small jobs it found in that project, and runs the ones you approve. In the morning, `/toast report` shows what got done and what needs you. Leave the computer on, the lid open and Claude Code running.
+
+## How it stays careful
+
 Usage is read again before every task. The run stops at a reserve that starts at 20% and shrinks as the weekly reset gets closer, so you keep some room for yourself early on and waste less at the end.
 
 Each task works on a separate copy of your repository and saves its result to its own `toast/...` branch. TOAST never pushes or merges. The limits and options are described at the top of each file.
 
-This is an early version: single tasks have run for real, but runs of several tasks have only been tested with a simulated Claude. TOAST runs only your own work on your own plan, and is not affiliated with Anthropic.
+This is an early version: single tasks have run for real, but runs of several tasks, and the `/toast` skill, have not been tried on a real plan yet. TOAST runs only your own work on your own plan, and is not affiliated with Anthropic.
